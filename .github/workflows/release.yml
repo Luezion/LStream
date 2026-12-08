@@ -1,0 +1,94 @@
+# Compila o LStream.exe (código aberto, via PyInstaller) e publica a Release automaticamente
+# neste repositório público sempre que a versão em version.py mudar na main.
+name: Build & Release LStream
+
+on:
+  push:
+    branches: [main]
+    paths: ["version.py"]
+  workflow_dispatch:
+    inputs:
+      prerelease:
+        description: "Publicar como pré-lançamento"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Ler versão em version.py
+        id: v
+        shell: pwsh
+        run: |
+          $m = Select-String -Path version.py -Pattern '__version__\s*=\s*"([^"]+)"'
+          $v = $m.Matches[0].Groups[1].Value
+          "version=$v" >> $env:GITHUB_OUTPUT
+          Write-Host "Versão: $v"
+
+      - name: Verificar se a release já existe
+        id: exists
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "v${{ steps.v.outputs.version }}" *> $null
+          if ($LASTEXITCODE -eq 0) { "skip=true" >> $env:GITHUB_OUTPUT; Write-Host "Release já existe." }
+          else { "skip=false" >> $env:GITHUB_OUTPUT }
+          exit 0
+
+      - uses: actions/setup-python@v5
+        if: steps.exists.outputs.skip != 'true'
+        with:
+          python-version: "3.12"
+
+      - name: Instalar dependências
+        if: steps.exists.outputs.skip != 'true'
+        run: python -m pip install -r requirements.txt pyinstaller
+
+      - name: Compilar LStream.exe (PyInstaller)
+        if: steps.exists.outputs.skip != 'true'
+        shell: pwsh
+        run: |
+          $iconArg = if (Test-Path icon.ico) { @("--icon=icon.ico") } else { @() }
+          $dataArg = if (Test-Path icon.png) { @("--add-data=icon.png;.") } else { @() }
+          python -m PyInstaller --noconfirm --windowed --onedir --name LStream @iconArg @dataArg --collect-data certifi main.py
+
+      - name: Compactar LStream-windows.zip
+        if: steps.exists.outputs.skip != 'true'
+        shell: pwsh
+        run: |
+          if (-not (Test-Path dist/LStream/LStream.exe)) {
+            Write-Host "::error::Build não gerou dist/LStream/LStream.exe"
+            exit 1
+          }
+          Compress-Archive -Path dist/LStream/* -DestinationPath LStream-windows.zip -Force
+
+      - name: Extrair notas da versão
+        if: steps.exists.outputs.skip != 'true'
+        shell: pwsh
+        run: |
+          $lines = Get-Content CHANGELOG.md -Encoding UTF8
+          $out = @(); $inside = $false
+          foreach ($l in $lines) {
+            if ($l -match '^## ') { if ($inside) { break } else { $inside = $true; continue } }
+            if ($inside) { $out += $l }
+          }
+          if ($out.Count -eq 0) { $out = @("Melhorias e correções.") }
+          $out | Set-Content notas.md -Encoding UTF8
+
+      - name: Publicar Release
+        if: steps.exists.outputs.skip != 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.v.outputs.version }}
+          name: LStream ${{ steps.v.outputs.version }}
+          body_path: notas.md
+          files: LStream-windows.zip
+          prerelease: ${{ github.event_name == 'workflow_dispatch' && inputs.prerelease || false }}
+          make_latest: ${{ !(github.event_name == 'workflow_dispatch' && inputs.prerelease) }}
