@@ -55,9 +55,7 @@ jobs:
         if: steps.exists.outputs.skip != 'true'
         shell: pwsh
         run: |
-          $iconArg = if (Test-Path icon.ico) { @("--icon=icon.ico") } else { @() }
-          $dataArg = if (Test-Path icon.png) { @("--add-data=icon.png;.") } else { @() }
-          python -m PyInstaller --noconfirm --windowed --onedir --name LStream @iconArg @dataArg --collect-data certifi main.py
+          python -m PyInstaller --noconfirm --windowed --onedir --name LStream --icon icon.ico --add-data "icon.png;." --collect-data certifi main.py
 
       - name: Compactar LStream-windows.zip
         if: steps.exists.outputs.skip != 'true'
